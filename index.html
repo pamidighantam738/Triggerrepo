@@ -1,273 +1,898 @@
 
 import json
-import base64
+import os
+import uuid
+import re
+from decimal import Decimal
+from datetime import date
 
-html_page = """
+import boto3
+from botocore.exceptions import ClientError
+
+# ==========================================
+# CONFIGURATION
+# ==========================================
+
+REGION = os.environ.get("AWS_REGION", "ap-south-1")
+
+TABLE_NAME = os.environ.get(
+    "TABLE_NAME", "EmployeeRecords"
+)
+
+dynamodb = boto3.resource(
+    "dynamodb",
+    region_name=REGION
+)
+
+table = dynamodb.Table(TABLE_NAME)
+
+
+# ==========================================
+# HTML FRONTEND
+# ==========================================
+
+HTML_PAGE = """
 <!DOCTYPE html>
-<html>
+<html lang="en">
+
 <head>
-    <title>Online Food Delivery</title>
-    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
 
-    <style>
-        body {
-            font-family: Arial, sans-serif;
-            background: #f5f5f5;
-            padding: 20px;
-        }
+<title>Employee Management System</title>
 
-        .container {
-            max-width: 650px;
-            margin: auto;
-            background: white;
-            padding: 25px;
-            border-radius: 10px;
-        }
+<style>
 
-        h2 {
-            text-align: center;
-            color: #e65100;
-        }
+* {
+    box-sizing: border-box;
+}
 
-        table {
-            width: 100%;
-            border-collapse: collapse;
-        }
+body {
+    margin: 0;
+    font-family: Arial, sans-serif;
+    background: #f1f5f9;
+    color: #1e293b;
+}
 
-        th, td {
-            border: 1px solid #ddd;
-            padding: 12px;
-            text-align: center;
-        }
+header {
+    background: #0f172a;
+    color: white;
+    padding: 20px 5%;
+    display: flex;
+    justify-content: space-between;
+    align-items: center;
+    flex-wrap: wrap;
+    gap: 10px;
+}
 
-        th {
-            background: #ff9800;
-            color: white;
-        }
+header h1 {
+    margin: 0;
+    font-size: 24px;
+    color: #38bdf8;
+}
 
-        input[type="number"] {
-            width: 60px;
-        }
+header span {
+    font-size: 13px;
+    color: #cbd5e1;
+}
 
-        .customer-input {
-            width: 95%;
-            padding: 10px;
-            margin: 8px 0;
-        }
+.container {
+    max-width: 1200px;
+    margin: 30px auto;
+    padding: 0 20px;
+}
 
-        button {
-            background: #4caf50;
-            color: white;
-            padding: 12px;
-            border: none;
-            width: 100%;
-            cursor: pointer;
-            font-size: 16px;
-            border-radius: 5px;
-        }
+.welcome {
+    margin-bottom: 25px;
+}
 
-        button:hover {
-            background: #388e3c;
-        }
-    </style>
+.welcome h2 {
+    margin-bottom: 5px;
+}
+
+.welcome p {
+    color: #64748b;
+}
+
+.stats {
+    display: grid;
+    grid-template-columns: repeat(auto-fit, minmax(180px, 1fr));
+    gap: 18px;
+    margin-bottom: 25px;
+}
+
+.stat-card {
+    background: white;
+    padding: 22px;
+    border-radius: 10px;
+    box-shadow: 0 3px 12px rgba(0,0,0,0.05);
+}
+
+.stat-card p {
+    color: #64748b;
+    margin: 0;
+}
+
+.stat-card h2 {
+    font-size: 28px;
+    margin: 12px 0 0;
+    color: #0f766e;
+}
+
+.panel {
+    background: white;
+    padding: 24px;
+    border-radius: 10px;
+    margin-bottom: 25px;
+    box-shadow: 0 3px 12px rgba(0,0,0,0.05);
+}
+
+.panel h3 {
+    margin-top: 0;
+}
+
+.form-grid {
+    display: grid;
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+    gap: 15px;
+}
+
+label {
+    display: block;
+    font-weight: bold;
+    font-size: 13px;
+    margin-bottom: 7px;
+}
+
+input, select {
+    width: 100%;
+    padding: 12px;
+    border: 1px solid #cbd5e1;
+    border-radius: 6px;
+    font-size: 14px;
+}
+
+input:focus, select:focus {
+    outline: 2px solid #0d9488;
+    border-color: #0d9488;
+}
+
+.form-actions {
+    display: flex;
+    gap: 10px;
+    margin-top: 20px;
+}
+
+button {
+    border: none;
+    padding: 11px 17px;
+    border-radius: 6px;
+    font-weight: bold;
+    cursor: pointer;
+}
+
+.primary {
+    background: #0d9488;
+    color: white;
+}
+
+.secondary {
+    background: #64748b;
+    color: white;
+}
+
+.edit {
+    background: #2563eb;
+    color: white;
+    margin-right: 5px;
+}
+
+.delete {
+    background: #dc2626;
+    color: white;
+}
+
+button:disabled {
+    opacity: 0.5;
+    cursor: not-allowed;
+}
+
+.toolbar {
+    display: flex;
+    justify-content: space-between;
+    align-items: center;
+    gap: 12px;
+    flex-wrap: wrap;
+    margin-bottom: 20px;
+}
+
+.toolbar input {
+    max-width: 320px;
+}
+
+.table-wrapper {
+    overflow-x: auto;
+}
+
+table {
+    width: 100%;
+    border-collapse: collapse;
+    min-width: 850px;
+}
+
+th, td {
+    text-align: left;
+    padding: 14px 12px;
+    border-bottom: 1px solid #e2e8f0;
+    font-size: 13px;
+}
+
+th {
+    background: #f8fafc;
+    color: #475569;
+}
+
+tbody tr:hover {
+    background: #f8fafc;
+}
+
+.message {
+    margin-top: 15px;
+    font-size: 14px;
+    white-space: pre-line;
+}
+
+.success {
+    color: #15803d;
+}
+
+.error {
+    color: #dc2626;
+}
+
+.badge {
+    background: #ccfbf1;
+    color: #0f766e;
+    padding: 5px 9px;
+    border-radius: 15px;
+    font-size: 11px;
+}
+
+footer {
+    background: #0f172a;
+    color: #cbd5e1;
+    text-align: center;
+    padding: 20px;
+    font-size: 12px;
+}
+
+@media(max-width: 650px) {
+    .form-grid {
+        grid-template-columns: 1fr;
+    }
+
+    .form-actions {
+        flex-direction: column;
+    }
+
+    .form-actions button {
+        width: 100%;
+    }
+}
+
+</style>
 </head>
 
 <body>
 
+<header>
+
+<h1>EMS | Employee Management</h1>
+
+<span>Human Resource Dashboard</span>
+
+</header>
+
+
 <div class="container">
 
-<h2>Online Food Delivery</h2>
+<section class="welcome">
 
-<h3>Food Menu</h3>
+<h2>Employee Dashboard</h2>
 
-<table id="foodTable">
+<p>Manage your organization's employee records.</p>
 
-<tr>
-    <th>Food ID</th>
-    <th>Food Item</th>
-    <th>Price</th>
-    <th>Quantity</th>
-</tr>
+</section>
 
-<tr>
-    <td>1</td>
-    <td>Chicken Biryani</td>
-    <td>200</td>
-    <td><input type="number" min="0" max="20" value="0"></td>
-</tr>
 
-<tr>
-    <td>2</td>
-    <td>Veg Biryani</td>
-    <td>150</td>
-    <td><input type="number" min="0" max="20" value="0"></td>
-</tr>
+<!-- DASHBOARD STATISTICS -->
 
-<tr>
-    <td>3</td>
-    <td>Pizza</td>
-    <td>250</td>
-    <td><input type="number" min="0" max="20" value="0"></td>
-</tr>
+<section class="stats">
 
-<tr>
-    <td>4</td>
-    <td>Burger</td>
-    <td>120</td>
-    <td><input type="number" min="0" max="20" value="0"></td>
-</tr>
+<div class="stat-card">
+<p>Total Employees</p>
+<h2 id="total-employees">0</h2>
+</div>
 
-<tr>
-    <td>5</td>
-    <td>Fried Rice</td>
-    <td>130</td>
-    <td><input type="number" min="0" max="20" value="0"></td>
-</tr>
+<div class="stat-card">
+<p>Departments</p>
+<h2 id="total-departments">0</h2>
+</div>
 
-</table>
+<div class="stat-card">
+<p>Average Salary</p>
+<h2 id="average-salary">₹0</h2>
+</div>
 
-<h3>Customer Details</h3>
+</section>
 
+
+<!-- EMPLOYEE FORM -->
+
+<section class="panel">
+
+<h3 id="form-title">Add New Employee</h3>
+
+<form id="employee-form">
+
+<div class="form-grid">
+
+<div>
+<label>Employee Name</label>
 <input
+    id="name"
     type="text"
-    id="customerName"
-    class="customer-input"
-    placeholder="Enter Customer Name"
+    maxlength="80"
+    required
+    placeholder="Enter employee name"
 >
+</div>
 
+<div>
+<label>Email Address</label>
 <input
-    type="tel"
-    id="phone"
-    class="customer-input"
-    placeholder="Enter Phone Number"
+    id="email"
+    type="email"
+    maxlength="254"
+    required
+    placeholder="Enter email"
 >
+</div>
 
-<textarea
-    id="address"
-    class="customer-input"
-    placeholder="Enter Delivery Address"
-></textarea>
+<div>
+<label>Mobile Number</label>
+<input
+    id="phone"
+    type="tel"
+    pattern="[6-9][0-9]{9}"
+    maxlength="10"
+    required
+    placeholder="10-digit mobile number"
+>
+</div>
 
-<h3 id="totalAmount">Total Amount: Rs. 0</h3>
+<div>
+<label>Department</label>
+<select id="department" required>
+    <option value="">Select Department</option>
+    <option>IT</option>
+    <option>HR</option>
+    <option>Finance</option>
+    <option>Marketing</option>
+    <option>Sales</option>
+    <option>Operations</option>
+    <option>Administration</option>
+</select>
+</div>
 
-<button onclick="placeOrder()">Place Order</button>
+<div>
+<label>Designation</label>
+<input
+    id="designation"
+    type="text"
+    maxlength="80"
+    required
+    placeholder="Enter designation"
+>
+</div>
+
+<div>
+<label>Monthly Salary (INR)</label>
+<input
+    id="salary"
+    type="number"
+    min="0.01"
+    max="100000000"
+    step="0.01"
+    required
+    placeholder="Enter salary"
+>
+</div>
+
+<div>
+<label>Joining Date</label>
+<input
+    id="joining-date"
+    type="date"
+    required
+>
+</div>
 
 </div>
 
+<div class="form-actions">
+
+<button class="primary" type="submit" id="save-button">
+Add Employee
+</button>
+
+<button
+    class="secondary"
+    type="button"
+    onclick="resetForm()"
+>
+Clear Form
+</button>
+
+</div>
+
+</form>
+
+<div id="form-message" class="message"></div>
+
+</section>
+
+
+<!-- EMPLOYEE TABLE -->
+
+<section class="panel">
+
+<div class="toolbar">
+
+<h3>Employee Records</h3>
+
+<input
+    type="text"
+    id="search"
+    placeholder="Search employee..."
+    oninput="renderEmployees()"
+>
+
+<button class="secondary" onclick="loadEmployees()">
+Refresh
+</button>
+
+</div>
+
+<div class="table-wrapper">
+
+<table>
+
+<thead>
+<tr>
+<th>Employee ID</th>
+<th>Name</th>
+<th>Email</th>
+<th>Phone</th>
+<th>Department</th>
+<th>Designation</th>
+<th>Salary</th>
+<th>Actions</th>
+</tr>
+</thead>
+
+<tbody id="employee-list">
+
+<tr>
+<td colspan="8">Loading employees...</td>
+</tr>
+
+</tbody>
+
+</table>
+
+</div>
+
+<div id="table-message" class="message"></div>
+
+</section>
+
+</div>
+
+
+<footer>
+Employee Management System | AWS Lambda + Amazon DynamoDB
+</footer>
+
+
 <script>
 
-const rows = document.querySelectorAll("#foodTable tr");
+let employees = [];
+let editingId = null;
 
-function calculateTotal() {
+const form = document.getElementById("employee-form");
+const saveButton = document.getElementById("save-button");
 
-    let total = 0;
 
-    for (let i = 1; i < rows.length; i++) {
+// =====================================
+// HTML ESCAPING
+// =====================================
 
-        let price = Number(rows[i].children[2].innerText);
+function escapeHTML(value) {
 
-        let quantity = Number(
-            rows[i].children[3].children[0].value
-        );
+    return String(value).replace(/[&<>"']/g, char => ({
+        "&": "&amp;",
+        "<": "&lt;",
+        ">": "&gt;",
+        '"': "&quot;",
+        "'": "&#39;"
+    })[char]);
 
-        total += price * quantity;
-    }
-
-    document.getElementById("totalAmount").innerText =
-        "Total Amount: Rs. " + total;
 }
 
-document.querySelectorAll('input[type="number"]')
-    .forEach(input => {
-        input.addEventListener("input", calculateTotal);
-    });
 
+// =====================================
+// API REQUEST
+// =====================================
 
-async function placeOrder() {
+async function apiRequest(action, data = null) {
 
-    let customerName =
-        document.getElementById("customerName").value.trim();
+    const options = {
+        method: data ? "POST" : "GET",
+        headers: {
+            "Content-Type": "application/json"
+        }
+    };
 
-    let phone =
-        document.getElementById("phone").value.trim();
-
-    let address =
-        document.getElementById("address").value.trim();
-
-    if (!customerName || !phone || !address) {
-        alert("Please enter all customer details");
-        return;
+    if (data) {
+        options.body = JSON.stringify(data);
     }
 
-    let items = [];
+    const response = await fetch("?action=" + action, options);
 
-    for (let i = 1; i < rows.length; i++) {
+    const result = await response.json();
 
-        let foodId = rows[i].children[0].innerText;
+    if (!response.ok) {
+        throw new Error(result.message || "Request failed.");
+    }
 
-        let quantity = Number(
-            rows[i].children[3].children[0].value
+    return result;
+
+}
+
+
+// =====================================
+// LOAD EMPLOYEES
+// =====================================
+
+async function loadEmployees() {
+
+    const tbody = document.getElementById("employee-list");
+
+    tbody.innerHTML = `
+        <tr>
+            <td colspan="8">Loading employees...</td>
+        </tr>
+    `;
+
+    try {
+
+        const result = await apiRequest("list");
+
+        employees = result.employees;
+
+        updateStatistics();
+
+        renderEmployees();
+
+    } catch(error) {
+
+        tbody.innerHTML = `
+            <tr>
+                <td colspan="8">${escapeHTML(error.message)}</td>
+            </tr>
+        `;
+
+    }
+
+}
+
+
+// =====================================
+// DASHBOARD STATISTICS
+// =====================================
+
+function updateStatistics() {
+
+    const departments = new Set(
+        employees.map(emp => emp.department)
+    );
+
+    const totalSalary = employees.reduce(
+        (sum, emp) => sum + Number(emp.salary),
+        0
+    );
+
+    const average = employees.length
+        ? totalSalary / employees.length
+        : 0;
+
+    document.getElementById("total-employees").innerText =
+        employees.length;
+
+    document.getElementById("total-departments").innerText =
+        departments.size;
+
+    document.getElementById("average-salary").innerText =
+        "₹" + Math.round(average).toLocaleString("en-IN");
+
+}
+
+
+// =====================================
+// DISPLAY EMPLOYEES
+// =====================================
+
+function renderEmployees() {
+
+    const tbody = document.getElementById("employee-list");
+
+    const search = document.getElementById("search")
+        .value.toLowerCase();
+
+    const filtered = employees.filter(emp => {
+
+        return [
+            emp.employee_id,
+            emp.name,
+            emp.email,
+            emp.department,
+            emp.designation
+        ].some(value =>
+            String(value).toLowerCase().includes(search)
         );
 
-        if (!Number.isInteger(quantity) ||
-            quantity < 0 || quantity > 20) {
-            alert("Quantity must be between 0 and 20");
-            return;
-        }
+    });
 
-        if (quantity > 0) {
-            items.push({
-                food_id: foodId,
-                quantity: quantity
-            });
-        }
-    }
+    if (!filtered.length) {
 
-    if (items.length === 0) {
-        alert("Please select at least one food item");
+        tbody.innerHTML = `
+            <tr>
+                <td colspan="8">No employee records found.</td>
+            </tr>
+        `;
+
         return;
+
     }
 
-    let order = {
-        customer_name: customerName,
-        phone: phone,
-        address: address,
-        items: items
+    tbody.innerHTML = filtered.map(emp => {
+
+        return `
+        <tr>
+
+            <td>${escapeHTML(emp.employee_id)}</td>
+
+            <td>${escapeHTML(emp.name)}</td>
+
+            <td>${escapeHTML(emp.email)}</td>
+
+            <td>${escapeHTML(emp.phone)}</td>
+
+            <td>
+                <span class="badge">
+                    ${escapeHTML(emp.department)}
+                </span>
+            </td>
+
+            <td>${escapeHTML(emp.designation)}</td>
+
+            <td>₹${Number(emp.salary).toLocaleString("en-IN")}</td>
+
+            <td>
+
+                <button
+                    class="edit"
+                    onclick="editEmployee('${emp.employee_id}')"
+                >
+                    Edit
+                </button>
+
+                <button
+                    class="delete"
+                    onclick="deleteEmployee('${emp.employee_id}')"
+                >
+                    Delete
+                </button>
+
+            </td>
+
+        </tr>
+        `;
+
+    }).join("");
+
+}
+
+
+// =====================================
+// ADD OR UPDATE EMPLOYEE
+// =====================================
+
+form.addEventListener("submit", async function(event) {
+
+    event.preventDefault();
+
+    const message = document.getElementById("form-message");
+
+    message.className = "message";
+    message.innerText = "";
+
+    saveButton.disabled = true;
+    saveButton.innerText = "Saving...";
+
+    const data = {
+
+        name: document.getElementById("name").value.trim(),
+
+        email: document.getElementById("email").value.trim(),
+
+        phone: document.getElementById("phone").value.trim(),
+
+        department: document.getElementById("department").value,
+
+        designation: document.getElementById("designation").value.trim(),
+
+        salary: document.getElementById("salary").value,
+
+        joining_date: document.getElementById("joining-date").value
+
     };
 
     try {
 
-        let response = await fetch(window.location.href, {
+        const action = editingId ? "update" : "create";
 
-            method: "POST",
-
-            headers: {
-                "Content-Type": "application/json"
-            },
-
-            body: JSON.stringify(order)
-        });
-
-        let data = await response.json();
-
-        if (!response.ok) {
-            throw new Error(data.message || "Order failed");
+        if (editingId) {
+            data.employee_id = editingId;
         }
 
-        alert(
-            "Order Placed Successfully!\\n" +
-            "Order ID: " + data.order_id + "\\n" +
-            "Total Amount: Rs. " + data.total_amount
-        );
+        const result = await apiRequest(action, data);
 
-        console.log(data);
+        message.className = "message success";
+        message.innerText = result.message;
 
-    } catch (error) {
+        resetForm(false);
 
-        alert("Error: " + error.message);
-        console.error(error);
+        await loadEmployees();
+
+    } catch(error) {
+
+        message.className = "message error";
+        message.innerText = error.message;
+
+    } finally {
+
+        saveButton.disabled = false;
+
+        saveButton.innerText = editingId
+            ? "Update Employee"
+            : "Add Employee";
+
     }
+
+});
+
+
+// =====================================
+// EDIT EMPLOYEE
+// =====================================
+
+function editEmployee(id) {
+
+    const emp = employees.find(
+        item => item.employee_id === id
+    );
+
+    if (!emp) return;
+
+    editingId = id;
+
+    document.getElementById("name").value = emp.name;
+    document.getElementById("email").value = emp.email;
+    document.getElementById("phone").value = emp.phone;
+    document.getElementById("department").value = emp.department;
+    document.getElementById("designation").value = emp.designation;
+    document.getElementById("salary").value = emp.salary;
+    document.getElementById("joining-date").value = emp.joining_date;
+
+    document.getElementById("form-title").innerText =
+        "Update Employee Details";
+
+    saveButton.innerText = "Update Employee";
+
+    document.getElementById("form-message").innerText = "";
+
+    window.scrollTo({
+        top: 0,
+        behavior: "smooth"
+    });
+
 }
+
+
+// =====================================
+// DELETE EMPLOYEE
+// =====================================
+
+async function deleteEmployee(id) {
+
+    const confirmed = confirm(
+        "Are you sure you want to delete this employee?"
+    );
+
+    if (!confirmed) return;
+
+    try {
+
+        const result = await apiRequest("delete", {
+            employee_id: id
+        });
+
+        document.getElementById("table-message").className =
+            "message success";
+
+        document.getElementById("table-message").innerText =
+            result.message;
+
+        if (editingId === id) {
+            resetForm();
+        }
+
+        await loadEmployees();
+
+    } catch(error) {
+
+        document.getElementById("table-message").className =
+            "message error";
+
+        document.getElementById("table-message").innerText =
+            error.message;
+
+    }
+
+}
+
+
+// =====================================
+// RESET FORM
+// =====================================
+
+function resetForm(clearMessage = true) {
+
+    form.reset();
+
+    editingId = null;
+
+    document.getElementById("form-title").innerText =
+        "Add New Employee";
+
+    saveButton.innerText = "Add Employee";
+
+    if (clearMessage) {
+
+        document.getElementById("form-message").innerText = "";
+
+    }
+
+}
+
+
+// =====================================
+// START APPLICATION
+// =====================================
+
+loadEmployees();
 
 </script>
 
@@ -275,159 +900,441 @@ async function placeOrder() {
 </html>
 """
 
-MENU = {
-    "1": {"name": "Chicken Biryani", "price": 200},
-    "2": {"name": "Veg Biryani", "price": 150},
-    "3": {"name": "Pizza", "price": 250},
-    "4": {"name": "Burger", "price": 120},
-    "5": {"name": "Fried Rice", "price": 130}
-}
 
+# ==========================================
+# JSON RESPONSE
+# ==========================================
+
+def decimal_serializer(value):
+
+    if isinstance(value, Decimal):
+        return float(value)
+
+    raise TypeError("Unsupported data type")
+
+
+def json_response(status_code, data):
+
+    return {
+        "statusCode": status_code,
+        "headers": {
+            "Content-Type": "application/json",
+            "Cache-Control": "no-store",
+            "X-Content-Type-Options": "nosniff"
+        },
+        "body": json.dumps(
+            data,
+            default=decimal_serializer
+        )
+    }
+
+
+def html_response():
+
+    return {
+        "statusCode": 200,
+        "headers": {
+            "Content-Type": "text/html; charset=utf-8",
+            "Cache-Control": "no-store",
+            "X-Content-Type-Options": "nosniff"
+        },
+        "body": HTML_PAGE
+    }
+
+
+# ==========================================
+# VALIDATION
+# ==========================================
+
+def validate_employee(data):
+
+    if not isinstance(data, dict):
+        return "Invalid employee data."
+
+    fields = [
+        "name",
+        "email",
+        "phone",
+        "department",
+        "designation",
+        "salary",
+        "joining_date"
+    ]
+
+    for field in fields:
+
+        if field not in data:
+            return "All employee fields are required."
+
+        if not isinstance(data[field], str):
+            return "Invalid employee field: " + field
+
+        if not data[field].strip():
+            return "Please enter " + field.replace("_", " ") + "."
+
+    name = data["name"].strip()
+    email = data["email"].strip()
+    phone = data["phone"].strip()
+    department = data["department"].strip()
+    designation = data["designation"].strip()
+    salary = data["salary"].strip()
+    joining_date = data["joining_date"].strip()
+
+    if not 2 <= len(name) <= 80:
+        return "Name must contain 2 to 80 characters."
+
+    if not re.fullmatch(r"[A-Za-z][A-Za-z .'-]*", name):
+        return "Please enter a valid employee name."
+
+    if len(email) > 254 or not re.fullmatch(
+        r"[^@\s]+@[^@\s]+\.[^@\s]+", email
+    ):
+        return "Please enter a valid email address."
+
+    if not re.fullmatch(r"[6-9][0-9]{9}", phone):
+        return "Enter a valid 10-digit Indian mobile number."
+
+    allowed_departments = [
+        "IT",
+        "HR",
+        "Finance",
+        "Marketing",
+        "Sales",
+        "Operations",
+        "Administration"
+    ]
+
+    if department not in allowed_departments:
+        return "Invalid department."
+
+    if not 2 <= len(designation) <= 80:
+        return "Designation must contain 2 to 80 characters."
+
+    try:
+
+        salary_value = Decimal(salary)
+
+        if not salary_value.is_finite():
+            return "Invalid salary."
+
+        if not Decimal("0") < salary_value <= Decimal("100000000"):
+            return "Salary must be between 0 and 100000000."
+
+    except Exception:
+
+        return "Please enter a valid salary."
+
+    try:
+
+        selected_date = date.fromisoformat(joining_date)
+
+        if selected_date.isoformat() != joining_date:
+            return "Invalid joining date."
+
+        if selected_date > date.today():
+            return "Joining date cannot be in the future."
+
+    except ValueError:
+
+        return "Invalid joining date."
+
+    return None
+
+
+# ==========================================
+# CREATE EMPLOYEE
+# ==========================================
+
+def create_employee(data):
+
+    error = validate_employee(data)
+
+    if error:
+        return json_response(400, {
+            "message": error
+        })
+
+    employee_id = "EMP-" + uuid.uuid4().hex[:10].upper()
+
+    item = {
+
+        "employee_id": employee_id,
+
+        "name": data["name"].strip(),
+
+        "email": data["email"].strip(),
+
+        "phone": data["phone"].strip(),
+
+        "department": data["department"].strip(),
+
+        "designation": data["designation"].strip(),
+
+        "salary": Decimal(data["salary"].strip()),
+
+        "joining_date": data["joining_date"].strip()
+
+    }
+
+    try:
+
+        table.put_item(
+            Item=item,
+            ConditionExpression="attribute_not_exists(employee_id)"
+        )
+
+        return json_response(201, {
+            "message": "Employee added successfully!",
+            "employee_id": employee_id
+        })
+
+    except ClientError as error:
+
+        print("Create employee error:", error.response["Error"])
+
+        return json_response(500, {
+            "message": "Unable to add employee."
+        })
+
+
+# ==========================================
+# GET EMPLOYEES
+# ==========================================
+
+def get_employees():
+
+    try:
+
+        result = table.scan()
+
+        employees = result.get("Items", [])
+
+        while result.get("LastEvaluatedKey"):
+
+            result = table.scan(
+                ExclusiveStartKey=result["LastEvaluatedKey"]
+            )
+
+            employees.extend(result.get("Items", []))
+
+        employees.sort(
+            key=lambda emp: emp["employee_id"]
+        )
+
+        return json_response(200, {
+            "employees": employees
+        })
+
+    except Exception as error:
+
+        print("Get employees error:", str(error))
+
+        return json_response(500, {
+            "message": "Unable to retrieve employees."
+        })
+
+
+# ==========================================
+# UPDATE EMPLOYEE
+# ==========================================
+
+def update_employee(data):
+
+    if not isinstance(data, dict):
+        return json_response(400, {
+            "message": "Invalid employee data."
+        })
+
+    employee_id = data.get("employee_id")
+
+    if not isinstance(employee_id, str) or not re.fullmatch(
+        r"EMP-[A-F0-9]{10}", employee_id
+    ):
+        return json_response(400, {
+            "message": "Invalid employee ID."
+        })
+
+    error = validate_employee(data)
+
+    if error:
+        return json_response(400, {
+            "message": error
+        })
+
+    try:
+
+        table.update_item(
+
+            Key={
+                "employee_id": employee_id
+            },
+
+            UpdateExpression="""
+                SET #nm = :name,
+                    email = :email,
+                    phone = :phone,
+                    department = :department,
+                    designation = :designation,
+                    salary = :salary,
+                    joining_date = :joining_date
+            """,
+
+            ConditionExpression="attribute_exists(employee_id)",
+
+            ExpressionAttributeNames={
+                "#nm": "name"
+            },
+
+            ExpressionAttributeValues={
+
+                ":name": data["name"].strip(),
+
+                ":email": data["email"].strip(),
+
+                ":phone": data["phone"].strip(),
+
+                ":department": data["department"].strip(),
+
+                ":designation": data["designation"].strip(),
+
+                ":salary": Decimal(data["salary"].strip()),
+
+                ":joining_date": data["joining_date"].strip()
+
+            }
+
+        )
+
+        return json_response(200, {
+            "message": "Employee updated successfully!"
+        })
+
+    except ClientError as error:
+
+        error_code = error.response["Error"]["Code"]
+
+        if error_code == "ConditionalCheckFailedException":
+
+            return json_response(404, {
+                "message": "Employee record not found."
+            })
+
+        print("Update error:", error.response["Error"])
+
+        return json_response(500, {
+            "message": "Unable to update employee."
+        })
+
+
+# ==========================================
+# DELETE EMPLOYEE
+# ==========================================
+
+def delete_employee(data):
+
+    if not isinstance(data, dict):
+        return json_response(400, {
+            "message": "Invalid request."
+        })
+
+    employee_id = data.get("employee_id")
+
+    if not isinstance(employee_id, str) or not re.fullmatch(
+        r"EMP-[A-F0-9]{10}", employee_id
+    ):
+        return json_response(400, {
+            "message": "Invalid employee ID."
+        })
+
+    try:
+
+        table.delete_item(
+
+            Key={
+                "employee_id": employee_id
+            },
+
+            ConditionExpression="attribute_exists(employee_id)"
+
+        )
+
+        return json_response(200, {
+            "message": "Employee deleted successfully!"
+        })
+
+    except ClientError as error:
+
+        error_code = error.response["Error"]["Code"]
+
+        if error_code == "ConditionalCheckFailedException":
+
+            return json_response(404, {
+                "message": "Employee record not found."
+            })
+
+        print("Delete error:", error.response["Error"])
+
+        return json_response(500, {
+            "message": "Unable to delete employee."
+        })
+
+
+# ==========================================
+# LAMBDA HANDLER
+# ==========================================
 
 def lambda_handler(event, context):
 
-    headers = {
-        "Content-Type": "application/json",
-        "Access-Control-Allow-Origin": "*",
-        "Access-Control-Allow-Methods": "GET, POST, OPTIONS",
-        "Access-Control-Allow-Headers": "Content-Type"
-    }
-
-    def response(status, data):
-        return {
-            "statusCode": status,
-            "headers": headers,
-            "body": json.dumps(data)
-        }
-
     method = event.get(
         "requestContext", {}
-    ).get("http", {}).get("method", "")
+    ).get(
+        "http", {}
+    ).get(
+        "method", "GET"
+    )
 
-    if method == "OPTIONS":
-        return {
-            "statusCode": 204,
-            "headers": headers,
-            "body": ""
-        }
+    query = event.get("queryStringParameters") or {}
+
+    action = query.get("action")
 
     if method == "GET":
-        return {
-            "statusCode": 200,
-            "headers": {
-                **headers,
-                "Content-Type": "text/html; charset=utf-8"
-            },
-            "body": html_page
-        }
+
+        if action == "list":
+            return get_employees()
+
+        return html_response()
 
     if method == "POST":
 
         try:
 
-            raw_body = event.get("body") or ""
+            body = event.get("body") or "{}"
 
             if event.get("isBase64Encoded"):
-                raw_body = base64.b64decode(
-                    raw_body
-                ).decode("utf-8")
+                import base64
+                body = base64.b64decode(body).decode("utf-8")
 
-            order = json.loads(raw_body)
+            data = json.loads(body)
 
-            if not isinstance(order, dict):
-                return response(400, {
-                    "message": "Invalid order format"
-                })
+        except (json.JSONDecodeError, UnicodeDecodeError):
 
-            customer_name = order.get("customer_name")
-            phone = order.get("phone")
-            address = order.get("address")
-            items = order.get("items")
-
-            if not all([
-                isinstance(customer_name, str) and customer_name.strip(),
-                isinstance(phone, str) and phone.strip(),
-                isinstance(address, str) and address.strip()
-            ]):
-                return response(400, {
-                    "message": "Customer details are required"
-                })
-
-            if not isinstance(items, list) or not items:
-                return response(400, {
-                    "message": "Please select food items"
-                })
-
-            total_amount = 0
-            ordered_items = []
-
-            for item in items:
-
-                if not isinstance(item, dict):
-                    return response(400, {
-                        "message": "Invalid food item"
-                    })
-
-                food_id = str(item.get("food_id", ""))
-                quantity = item.get("quantity")
-
-                if food_id not in MENU:
-                    return response(400, {
-                        "message": "Invalid food ID"
-                    })
-
-                if (
-                    type(quantity) is not int
-                    or quantity < 1
-                    or quantity > 20
-                ):
-                    return response(400, {
-                        "message": "Invalid quantity"
-                    })
-
-                food = MENU[food_id]
-                subtotal = food["price"] * quantity
-
-                total_amount += subtotal
-
-                ordered_items.append({
-                    "food_id": food_id,
-                    "food_name": food["name"],
-                    "quantity": quantity,
-                    "price": food["price"],
-                    "subtotal": subtotal
-                })
-
-            import uuid
-
-            order_id = str(uuid.uuid4())
-
-            print("Order ID:", order_id)
-            print("Customer:", customer_name)
-            print("Items:", json.dumps(ordered_items))
-            print("Total:", total_amount)
-
-            return response(200, {
-                "message": "Order placed successfully",
-                "order_id": order_id,
-                "customer_name": customer_name,
-                "items": ordered_items,
-                "total_amount": total_amount,
-                "status": "Order Received"
+            return json_response(400, {
+                "message": "Invalid JSON request."
             })
 
-        except (json.JSONDecodeError, UnicodeDecodeError, ValueError):
-            return response(400, {
-                "message": "Invalid JSON request"
-            })
+        if action == "create":
+            return create_employee(data)
 
-        except Exception as error:
-            print("Error:", str(error))
+        if action == "update":
+            return update_employee(data)
 
-            return response(500, {
-                "message": "Internal Server Error"
-            })
+        if action == "delete":
+            return delete_employee(data)
 
-    return response(405, {
-        "message": "Method Not Allowed"
+        return json_response(404, {
+            "message": "Unknown action."
+        })
+
+    return json_response(405, {
+        "message": "Method not allowed."
     })
