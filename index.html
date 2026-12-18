@@ -1,1028 +1,273 @@
 
 import json
-import os
-import uuid
-import re
-from decimal import Decimal
-from datetime import datetime, timezone
+import base64
 
-import boto3
-from botocore.exceptions import ClientError
-
-# ==========================================
-# CONFIGURATION
-# ==========================================
-
-REGION = os.environ.get("AWS_REGION", "ap-south-1")
-
-PRODUCTS_TABLE = os.environ.get(
-    "PRODUCTS_TABLE", "ShoppingProducts"
-)
-
-ORDERS_TABLE = os.environ.get(
-    "ORDERS_TABLE", "ShoppingOrders"
-)
-
-dynamodb = boto3.resource(
-    "dynamodb",
-    region_name=REGION
-)
-
-products_table = dynamodb.Table(PRODUCTS_TABLE)
-orders_table = dynamodb.Table(ORDERS_TABLE)
-
-
-# ==========================================
-# INITIAL PRODUCT CATALOGUE
-# ==========================================
-
-INITIAL_PRODUCTS = [
-    {
-        "product_id": "P001",
-        "name": "Wireless Headphones",
-        "category": "Electronics",
-        "price": 1499,
-        "stock": 20,
-        "description": "Comfortable wireless headphones with clear sound.",
-        "emoji": "🎧"
-    },
-    {
-        "product_id": "P002",
-        "name": "Smart Watch",
-        "category": "Electronics",
-        "price": 2499,
-        "stock": 15,
-        "description": "Stylish smartwatch for everyday use.",
-        "emoji": "⌚"
-    },
-    {
-        "product_id": "P003",
-        "name": "Bluetooth Speaker",
-        "category": "Electronics",
-        "price": 999,
-        "stock": 25,
-        "description": "Portable speaker with powerful audio.",
-        "emoji": "🔊"
-    },
-    {
-        "product_id": "P004",
-        "name": "Running Shoes",
-        "category": "Fashion",
-        "price": 1999,
-        "stock": 18,
-        "description": "Lightweight shoes for daily running.",
-        "emoji": "👟"
-    },
-    {
-        "product_id": "P005",
-        "name": "Travel Backpack",
-        "category": "Fashion",
-        "price": 1299,
-        "stock": 30,
-        "description": "Spacious backpack for travel and work.",
-        "emoji": "🎒"
-    },
-    {
-        "product_id": "P006",
-        "name": "Sunglasses",
-        "category": "Fashion",
-        "price": 799,
-        "stock": 22,
-        "description": "Classic sunglasses for everyday style.",
-        "emoji": "🕶️"
-    }
-]
-
-
-# ==========================================
-# HTML FRONTEND
-# ==========================================
-
-HTML_PAGE = """
+html_page = """
 <!DOCTYPE html>
-<html lang="en">
-
+<html>
 <head>
-<meta charset="UTF-8">
-<meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>Online Food Delivery</title>
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
 
-<title>ShopEasy - Online Shopping</title>
+    <style>
+        body {
+            font-family: Arial, sans-serif;
+            background: #f5f5f5;
+            padding: 20px;
+        }
 
-<style>
+        .container {
+            max-width: 650px;
+            margin: auto;
+            background: white;
+            padding: 25px;
+            border-radius: 10px;
+        }
 
-* {
-    box-sizing: border-box;
-}
+        h2 {
+            text-align: center;
+            color: #e65100;
+        }
 
-body {
-    margin: 0;
-    font-family: Arial, sans-serif;
-    background: #f1f5f9;
-    color: #1e293b;
-}
+        table {
+            width: 100%;
+            border-collapse: collapse;
+        }
 
-header {
-    background: #0f172a;
-    color: white;
-    padding: 20px 6%;
-    display: flex;
-    justify-content: space-between;
-    align-items: center;
-    flex-wrap: wrap;
-    gap: 15px;
-}
+        th, td {
+            border: 1px solid #ddd;
+            padding: 12px;
+            text-align: center;
+        }
 
-header h1 {
-    margin: 0;
-    color: #38bdf8;
-}
+        th {
+            background: #ff9800;
+            color: white;
+        }
 
-.cart-button {
-    background: #0d9488;
-    color: white;
-    padding: 12px 20px;
-    border-radius: 7px;
-    cursor: pointer;
-    font-weight: bold;
-}
+        input[type="number"] {
+            width: 60px;
+        }
 
-.hero {
-    background: linear-gradient(120deg, #164e63, #0f172a);
-    color: white;
-    text-align: center;
-    padding: 55px 20px;
-}
+        .customer-input {
+            width: 95%;
+            padding: 10px;
+            margin: 8px 0;
+        }
 
-.hero h2 {
-    font-size: 32px;
-    margin: 0 0 12px;
-}
+        button {
+            background: #4caf50;
+            color: white;
+            padding: 12px;
+            border: none;
+            width: 100%;
+            cursor: pointer;
+            font-size: 16px;
+            border-radius: 5px;
+        }
 
-.hero p {
-    color: #cbd5e1;
-}
-
-.controls {
-    max-width: 1100px;
-    margin: 25px auto;
-    padding: 0 20px;
-    display: flex;
-    gap: 12px;
-    flex-wrap: wrap;
-}
-
-.controls input,
-.controls select {
-    padding: 12px;
-    border: 1px solid #cbd5e1;
-    border-radius: 7px;
-    font-size: 15px;
-}
-
-.controls input {
-    flex: 1;
-    min-width: 180px;
-}
-
-.products {
-    max-width: 1100px;
-    margin: auto;
-    padding: 10px 20px 45px;
-    display: grid;
-    grid-template-columns: repeat(auto-fit, minmax(220px, 1fr));
-    gap: 22px;
-}
-
-.card {
-    background: white;
-    border-radius: 12px;
-    padding: 20px;
-    box-shadow: 0 4px 15px rgba(0,0,0,0.07);
-    transition: transform 0.2s;
-}
-
-.card:hover {
-    transform: translateY(-4px);
-}
-
-.product-image {
-    height: 120px;
-    display: flex;
-    justify-content: center;
-    align-items: center;
-    font-size: 65px;
-    background: #e0f2fe;
-    border-radius: 10px;
-}
-
-.card h3 {
-    margin-bottom: 7px;
-}
-
-.category {
-    color: #64748b;
-    font-size: 13px;
-}
-
-.price {
-    color: #0f766e;
-    font-size: 22px;
-    font-weight: bold;
-    margin: 12px 0;
-}
-
-.stock {
-    color: #64748b;
-    font-size: 13px;
-}
-
-button {
-    border: none;
-    cursor: pointer;
-    border-radius: 7px;
-    padding: 11px 15px;
-    font-weight: bold;
-}
-
-.add-button {
-    background: #0d9488;
-    color: white;
-    width: 100%;
-    margin-top: 12px;
-}
-
-button:disabled {
-    background: #94a3b8;
-    cursor: not-allowed;
-}
-
-.modal {
-    display: none;
-    position: fixed;
-    inset: 0;
-    background: rgba(0,0,0,0.65);
-    z-index: 10;
-    overflow-y: auto;
-    padding: 25px 12px;
-}
-
-.modal-content {
-    background: white;
-    max-width: 550px;
-    margin: 30px auto;
-    padding: 25px;
-    border-radius: 12px;
-}
-
-.modal-content h2 {
-    margin-top: 0;
-}
-
-.close {
-    float: right;
-    background: #e2e8f0;
-}
-
-.cart-item {
-    display: flex;
-    justify-content: space-between;
-    align-items: center;
-    gap: 10px;
-    padding: 12px 0;
-    border-bottom: 1px solid #e2e8f0;
-}
-
-.quantity-controls {
-    display: flex;
-    align-items: center;
-    gap: 8px;
-}
-
-.quantity-controls button {
-    background: #e2e8f0;
-}
-
-.total {
-    font-size: 21px;
-    font-weight: bold;
-    margin-top: 20px;
-}
-
-.checkout-form label {
-    display: block;
-    margin-top: 15px;
-    font-weight: bold;
-}
-
-.checkout-form input,
-.checkout-form textarea {
-    width: 100%;
-    padding: 12px;
-    margin-top: 7px;
-    border: 1px solid #cbd5e1;
-    border-radius: 7px;
-    font-size: 15px;
-}
-
-.checkout-form textarea {
-    resize: vertical;
-    min-height: 80px;
-}
-
-.primary-button {
-    background: #0d9488;
-    color: white;
-    width: 100%;
-    margin-top: 20px;
-    padding: 14px;
-}
-
-.message {
-    margin-top: 15px;
-    text-align: center;
-    white-space: pre-line;
-}
-
-.error {
-    color: #dc2626;
-}
-
-.success {
-    color: #15803d;
-}
-
-#confirmation {
-    display: none;
-    text-align: center;
-}
-
-.order-box {
-    background: #f0fdfa;
-    border: 1px solid #99f6e4;
-    padding: 20px;
-    border-radius: 10px;
-    text-align: left;
-    line-height: 1.9;
-    overflow-wrap: anywhere;
-}
-
-footer {
-    text-align: center;
-    background: #0f172a;
-    color: #cbd5e1;
-    padding: 25px;
-    font-size: 13px;
-}
-
-@media(max-width:500px) {
-    header {
-        padding: 18px;
-    }
-
-    .hero h2 {
-        font-size: 25px;
-    }
-
-    .modal-content {
-        padding: 18px;
-    }
-}
-
-</style>
+        button:hover {
+            background: #388e3c;
+        }
+    </style>
 </head>
 
 <body>
 
-<header>
+<div class="container">
 
-<h1>ShopEasy 🛍️</h1>
+<h2>Online Food Delivery</h2>
 
-<div class="cart-button" onclick="openCart()">
-    🛒 Cart (<span id="cart-count">0</span>)
-</div>
+<h3>Food Menu</h3>
 
-</header>
+<table id="foodTable">
 
+<tr>
+    <th>Food ID</th>
+    <th>Food Item</th>
+    <th>Price</th>
+    <th>Quantity</th>
+</tr>
 
-<section class="hero">
+<tr>
+    <td>1</td>
+    <td>Chicken Biryani</td>
+    <td>200</td>
+    <td><input type="number" min="0" max="20" value="0"></td>
+</tr>
 
-<h2>Welcome to ShopEasy</h2>
+<tr>
+    <td>2</td>
+    <td>Veg Biryani</td>
+    <td>150</td>
+    <td><input type="number" min="0" max="20" value="0"></td>
+</tr>
 
-<p>Discover amazing products at affordable prices.</p>
+<tr>
+    <td>3</td>
+    <td>Pizza</td>
+    <td>250</td>
+    <td><input type="number" min="0" max="20" value="0"></td>
+</tr>
 
-</section>
+<tr>
+    <td>4</td>
+    <td>Burger</td>
+    <td>120</td>
+    <td><input type="number" min="0" max="20" value="0"></td>
+</tr>
 
+<tr>
+    <td>5</td>
+    <td>Fried Rice</td>
+    <td>130</td>
+    <td><input type="number" min="0" max="20" value="0"></td>
+</tr>
 
-<div id="shop-page">
+</table>
 
-<div class="controls">
+<h3>Customer Details</h3>
 
 <input
     type="text"
-    id="search"
-    placeholder="Search products..."
-    oninput="renderProducts()"
+    id="customerName"
+    class="customer-input"
+    placeholder="Enter Customer Name"
 >
 
-<select id="category" onchange="renderProducts()">
-    <option value="All">All Categories</option>
-    <option value="Electronics">Electronics</option>
-    <option value="Fashion">Fashion</option>
-</select>
-
-</div>
-
-<div class="products" id="products">
-    Loading products...
-</div>
-
-</div>
-
-
-<!-- CART MODAL -->
-
-<div class="modal" id="cart-modal">
-
-<div class="modal-content">
-
-<button class="close" onclick="closeCart()">Close ✕</button>
-
-<h2>Your Shopping Cart</h2>
-
-<div id="cart-items"></div>
-
-<div class="total" id="cart-total">
-Total: ₹0
-</div>
-
-<button class="primary-button" onclick="showCheckout()">
-Proceed to Checkout
-</button>
-
-<div class="message" id="cart-message"></div>
-
-</div>
-
-</div>
-
-
-<!-- CHECKOUT MODAL -->
-
-<div class="modal" id="checkout-modal">
-
-<div class="modal-content">
-
-<button class="close" onclick="closeCheckout()">Close ✕</button>
-
-<h2>Customer Details</h2>
-
-<form class="checkout-form" id="checkout-form">
-
-<label>Full Name</label>
-
 <input
-    id="customer-name"
-    type="text"
-    maxlength="80"
-    required
->
-
-<label>Email Address</label>
-
-<input
-    id="customer-email"
-    type="email"
-    maxlength="254"
-    required
->
-
-<label>Mobile Number</label>
-
-<input
-    id="customer-phone"
     type="tel"
-    pattern="[6-9][0-9]{9}"
-    maxlength="10"
-    required
+    id="phone"
+    class="customer-input"
+    placeholder="Enter Phone Number"
 >
-
-<label>Delivery Address</label>
 
 <textarea
-    id="customer-address"
-    maxlength="500"
-    required
+    id="address"
+    class="customer-input"
+    placeholder="Enter Delivery Address"
 ></textarea>
 
-<div id="checkout-total" class="total"></div>
+<h3 id="totalAmount">Total Amount: Rs. 0</h3>
 
-<button
-    class="primary-button"
-    id="place-order"
-    type="submit"
->
-Place Order
-</button>
-
-</form>
-
-<div id="checkout-message" class="message"></div>
+<button onclick="placeOrder()">Place Order</button>
 
 </div>
-
-</div>
-
-
-<!-- ORDER CONFIRMATION -->
-
-<div class="modal" id="confirmation-modal">
-
-<div class="modal-content" id="confirmation">
-
-<h2 style="color:#15803d;">
-Order Placed Successfully! 🎉
-</h2>
-
-<p>Thank you for shopping with ShopEasy.</p>
-
-<div class="order-box">
-
-<strong>Order ID:</strong>
-<div id="order-id"></div>
-
-<strong>Customer:</strong>
-<div id="confirm-name"></div>
-
-<strong>Total Amount:</strong>
-<div id="confirm-total"></div>
-
-<strong>Order Status:</strong>
-<div>Confirmed - Payment on delivery</div>
-
-</div>
-
-<button
-    class="primary-button"
-    onclick="finishShopping()"
->
-Continue Shopping
-</button>
-
-</div>
-
-</div>
-
-
-<footer>
-ShopEasy Online Store | AWS Lambda + Amazon DynamoDB
-</footer>
-
 
 <script>
 
-let products = [];
-let cart = {};
+const rows = document.querySelectorAll("#foodTable tr");
 
-
-function money(value) {
-    return "₹" + Number(value).toLocaleString("en-IN");
-}
-
-
-// LOAD PRODUCTS FROM LAMBDA
-
-async function loadProducts() {
-
-    const container = document.getElementById("products");
-
-    try {
-
-        const response = await fetch("?action=products");
-
-        const result = await response.json();
-
-        if (!response.ok) {
-            throw new Error(result.message || "Unable to load products.");
-        }
-
-        products = result.products;
-
-        renderProducts();
-
-    } catch(error) {
-
-        container.innerText = error.message;
-
-    }
-
-}
-
-
-// DISPLAY PRODUCTS
-
-function renderProducts() {
-
-    const container = document.getElementById("products");
-
-    const search = document.getElementById("search")
-        .value.toLowerCase();
-
-    const category = document.getElementById("category").value;
-
-    const filtered = products.filter(product => {
-
-        const matchesSearch =
-            product.name.toLowerCase().includes(search) ||
-            product.description.toLowerCase().includes(search);
-
-        const matchesCategory =
-            category === "All" ||
-            product.category === category;
-
-        return matchesSearch && matchesCategory;
-
-    });
-
-    if (!filtered.length) {
-
-        container.innerHTML = "<p>No products found.</p>";
-        return;
-
-    }
-
-    container.innerHTML = filtered.map(product => {
-
-        const available = Number(product.stock) > 0;
-
-        return `
-        <div class="card">
-
-            <div class="product-image">
-                ${product.emoji}
-            </div>
-
-            <h3>${escapeHTML(product.name)}</h3>
-
-            <div class="category">
-                ${escapeHTML(product.category)}
-            </div>
-
-            <p>${escapeHTML(product.description)}</p>
-
-            <div class="price">
-                ${money(product.price)}
-            </div>
-
-            <div class="stock">
-                ${available ? "Stock: " + product.stock : "Out of stock"}
-            </div>
-
-            <button
-                class="add-button"
-                ${available ? "" : "disabled"}
-                onclick="addToCart('${product.product_id}')"
-            >
-                ${available ? "Add to Cart" : "Unavailable"}
-            </button>
-
-        </div>
-        `;
-
-    }).join("");
-
-}
-
-
-// BASIC HTML ESCAPING
-
-function escapeHTML(value) {
-
-    return String(value).replace(/[&<>"']/g, char => ({
-        "&": "&amp;",
-        "<": "&lt;",
-        ">": "&gt;",
-        '"': "&quot;",
-        "'": "&#39;"
-    })[char]);
-
-}
-
-
-// ADD TO CART
-
-function addToCart(id) {
-
-    const product = products.find(
-        item => item.product_id === id
-    );
-
-    if (!product || Number(product.stock) <= 0) {
-        return;
-    }
-
-    if (!cart[id]) {
-        cart[id] = 0;
-    }
-
-    if (cart[id] < Number(product.stock)) {
-        cart[id]++;
-    }
-
-    updateCartCount();
-
-}
-
-
-// CART COUNT
-
-function updateCartCount() {
-
-    const count = Object.values(cart).reduce(
-        (sum, quantity) => sum + quantity,
-        0
-    );
-
-    document.getElementById("cart-count").innerText = count;
-
-}
-
-
-// OPEN CART
-
-function openCart() {
-
-    renderCart();
-
-    document.getElementById("cart-modal").style.display = "block";
-
-}
-
-
-// CLOSE CART
-
-function closeCart() {
-
-    document.getElementById("cart-modal").style.display = "none";
-
-}
-
-
-// RENDER CART
-
-function renderCart() {
-
-    const container = document.getElementById("cart-items");
+function calculateTotal() {
 
     let total = 0;
 
-    let html = "";
+    for (let i = 1; i < rows.length; i++) {
 
-    for (const id in cart) {
+        let price = Number(rows[i].children[2].innerText);
 
-        const product = products.find(
-            item => item.product_id === id
+        let quantity = Number(
+            rows[i].children[3].children[0].value
         );
 
-        if (!product) continue;
-
-        const quantity = cart[id];
-
-        const subtotal = Number(product.price) * quantity;
-
-        total += subtotal;
-
-        html += `
-        <div class="cart-item">
-
-            <div>
-                <strong>${escapeHTML(product.name)}</strong>
-                <br>
-                ${money(product.price)} × ${quantity}
-            </div>
-
-            <div class="quantity-controls">
-
-                <button onclick="changeQuantity('${id}', -1)">−</button>
-
-                <span>${quantity}</span>
-
-                <button onclick="changeQuantity('${id}', 1)">+</button>
-
-                <button onclick="removeItem('${id}')">✕</button>
-
-            </div>
-
-        </div>
-        `;
-
+        total += price * quantity;
     }
 
-    container.innerHTML = html || "<p>Your cart is empty.</p>";
-
-    document.getElementById("cart-total").innerText =
-        "Total: " + money(total);
-
+    document.getElementById("totalAmount").innerText =
+        "Total Amount: Rs. " + total;
 }
 
-
-// CHANGE QUANTITY
-
-function changeQuantity(id, change) {
-
-    const product = products.find(
-        item => item.product_id === id
-    );
-
-    if (!product) return;
-
-    const newQuantity = cart[id] + change;
-
-    if (newQuantity <= 0) {
-        delete cart[id];
-    } else if (newQuantity <= Number(product.stock)) {
-        cart[id] = newQuantity;
-    }
-
-    updateCartCount();
-    renderCart();
-
-}
+document.querySelectorAll('input[type="number"]')
+    .forEach(input => {
+        input.addEventListener("input", calculateTotal);
+    });
 
 
-// REMOVE ITEM
+async function placeOrder() {
 
-function removeItem(id) {
+    let customerName =
+        document.getElementById("customerName").value.trim();
 
-    delete cart[id];
+    let phone =
+        document.getElementById("phone").value.trim();
 
-    updateCartCount();
-    renderCart();
+    let address =
+        document.getElementById("address").value.trim();
 
-}
-
-
-// SHOW CHECKOUT
-
-function showCheckout() {
-
-    if (!Object.keys(cart).length) {
-
-        document.getElementById("cart-message").innerText =
-            "Your cart is empty.";
-
+    if (!customerName || !phone || !address) {
+        alert("Please enter all customer details");
         return;
-
     }
 
-    const total = Object.entries(cart).reduce(
-        (sum, [id, quantity]) => {
+    let items = [];
 
-            const product = products.find(
-                item => item.product_id === id
-            );
+    for (let i = 1; i < rows.length; i++) {
 
-            return sum + Number(product.price) * quantity;
+        let foodId = rows[i].children[0].innerText;
 
-        },
-        0
-    );
+        let quantity = Number(
+            rows[i].children[3].children[0].value
+        );
 
-    document.getElementById("checkout-total").innerText =
-        "Order Total: " + money(total);
-
-    document.getElementById("cart-modal").style.display = "none";
-
-    document.getElementById("checkout-modal").style.display = "block";
-
-}
-
-
-// CLOSE CHECKOUT
-
-function closeCheckout() {
-
-    document.getElementById("checkout-modal").style.display = "none";
-
-}
-
-
-// PLACE ORDER
-
-document.getElementById("checkout-form").addEventListener(
-    "submit",
-    async function(event) {
-
-        event.preventDefault();
-
-        const button = document.getElementById("place-order");
-
-        const message = document.getElementById("checkout-message");
-
-        button.disabled = true;
-        button.innerText = "Processing...";
-
-        message.innerText = "";
-        message.className = "message";
-
-        const order = {
-
-            customer_name:
-                document.getElementById("customer-name").value.trim(),
-
-            email:
-                document.getElementById("customer-email").value.trim(),
-
-            phone:
-                document.getElementById("customer-phone").value.trim(),
-
-            address:
-                document.getElementById("customer-address").value.trim(),
-
-            items: Object.entries(cart).map(
-                ([product_id, quantity]) => ({
-                    product_id,
-                    quantity
-                })
-            )
-
-        };
-
-        try {
-
-            const response = await fetch("?action=order", {
-
-                method: "POST",
-
-                headers: {
-                    "Content-Type": "application/json"
-                },
-
-                body: JSON.stringify(order)
-
-            });
-
-            const result = await response.json();
-
-            if (!response.ok) {
-                throw new Error(result.message || "Order failed.");
-            }
-
-            document.getElementById("checkout-modal").style.display = "none";
-
-            document.getElementById("order-id").innerText =
-                result.order_id;
-
-            document.getElementById("confirm-name").innerText =
-                result.customer_name;
-
-            document.getElementById("confirm-total").innerText =
-                money(result.total);
-
-            document.getElementById("confirmation").style.display = "block";
-
-            document.getElementById("confirmation-modal").style.display =
-                "block";
-
-            cart = {};
-
-            updateCartCount();
-
-            await loadProducts();
-
-        } catch(error) {
-
-            message.className = "message error";
-            message.innerText = error.message;
-
-        } finally {
-
-            button.disabled = false;
-            button.innerText = "Place Order";
-
+        if (!Number.isInteger(quantity) ||
+            quantity < 0 || quantity > 20) {
+            alert("Quantity must be between 0 and 20");
+            return;
         }
 
+        if (quantity > 0) {
+            items.push({
+                food_id: foodId,
+                quantity: quantity
+            });
+        }
     }
-);
 
+    if (items.length === 0) {
+        alert("Please select at least one food item");
+        return;
+    }
 
-// FINISH SHOPPING
+    let order = {
+        customer_name: customerName,
+        phone: phone,
+        address: address,
+        items: items
+    };
 
-function finishShopping() {
+    try {
 
-    document.getElementById("confirmation-modal").style.display = "none";
+        let response = await fetch(window.location.href, {
 
-    document.getElementById("checkout-form").reset();
+            method: "POST",
 
-    document.getElementById("confirmation").style.display = "none";
+            headers: {
+                "Content-Type": "application/json"
+            },
 
-    window.scrollTo(0, 0);
+            body: JSON.stringify(order)
+        });
 
+        let data = await response.json();
+
+        if (!response.ok) {
+            throw new Error(data.message || "Order failed");
+        }
+
+        alert(
+            "Order Placed Successfully!\\n" +
+            "Order ID: " + data.order_id + "\\n" +
+            "Total Amount: Rs. " + data.total_amount
+        );
+
+        console.log(data);
+
+    } catch (error) {
+
+        alert("Error: " + error.message);
+        console.error(error);
+    }
 }
-
-
-// START APPLICATION
-
-loadProducts();
 
 </script>
 
@@ -1030,427 +275,159 @@ loadProducts();
 </html>
 """
 
+MENU = {
+    "1": {"name": "Chicken Biryani", "price": 200},
+    "2": {"name": "Veg Biryani", "price": 150},
+    "3": {"name": "Pizza", "price": 250},
+    "4": {"name": "Burger", "price": 120},
+    "5": {"name": "Fried Rice", "price": 130}
+}
 
-# ==========================================
-# RESPONSE HELPERS
-# ==========================================
-
-def json_response(status_code, data):
-
-    return {
-        "statusCode": status_code,
-        "headers": {
-            "Content-Type": "application/json",
-            "Cache-Control": "no-store",
-            "X-Content-Type-Options": "nosniff"
-        },
-        "body": json.dumps(data)
-    }
-
-
-def html_response():
-
-    return {
-        "statusCode": 200,
-        "headers": {
-            "Content-Type": "text/html; charset=utf-8",
-            "Cache-Control": "no-store",
-            "X-Content-Type-Options": "nosniff"
-        },
-        "body": HTML_PAGE
-    }
-
-
-# ==========================================
-# SEED INITIAL PRODUCTS
-# ==========================================
-
-def seed_products():
-
-    for product in INITIAL_PRODUCTS:
-
-        try:
-
-            products_table.put_item(
-                Item={
-                    **product,
-                    "price": Decimal(str(product["price"]))
-                },
-                ConditionExpression="attribute_not_exists(product_id)"
-            )
-
-        except ClientError as error:
-
-            if error.response["Error"]["Code"] != \
-                    "ConditionalCheckFailedException":
-                raise
-
-
-# ==========================================
-# GET PRODUCTS
-# ==========================================
-
-def get_products():
-
-    try:
-
-        seed_products()
-
-        result = products_table.scan()
-
-        items = result.get("Items", [])
-
-        while result.get("LastEvaluatedKey"):
-
-            result = products_table.scan(
-                ExclusiveStartKey=result["LastEvaluatedKey"]
-            )
-
-            items.extend(result.get("Items", []))
-
-        items.sort(key=lambda product: product["product_id"])
-
-        return json_response(200, {
-            "products": items
-        })
-
-    except Exception as error:
-
-        print("Product loading error:", str(error))
-
-        return json_response(500, {
-            "message": "Unable to load products."
-        })
-
-
-# ==========================================
-# VALIDATE CUSTOMER
-# ==========================================
-
-def validate_customer(data):
-
-    if not isinstance(data, dict):
-        return "Invalid request."
-
-    name = data.get("customer_name")
-    email = data.get("email")
-    phone = data.get("phone")
-    address = data.get("address")
-    items = data.get("items")
-
-    if not all(isinstance(value, str) for value in [
-        name, email, phone, address
-    ]):
-        return "Please enter all customer details."
-
-    name = name.strip()
-    email = email.strip()
-    phone = phone.strip()
-    address = address.strip()
-
-    if not 2 <= len(name) <= 80:
-        return "Enter a valid customer name."
-
-    if not re.fullmatch(r"[A-Za-z][A-Za-z .'-]*", name):
-        return "Customer name contains invalid characters."
-
-    if len(email) > 254 or not re.fullmatch(
-        r"[^@\s]+@[^@\s]+\.[^@\s]+", email
-    ):
-        return "Enter a valid email address."
-
-    if not re.fullmatch(r"[6-9][0-9]{9}", phone):
-        return "Enter a valid 10-digit Indian mobile number."
-
-    if not 10 <= len(address) <= 500:
-        return "Delivery address must contain 10 to 500 characters."
-
-    if not isinstance(items, list) or not 1 <= len(items) <= 20:
-        return "Select between 1 and 20 products."
-
-    seen = set()
-
-    for item in items:
-
-        if not isinstance(item, dict):
-            return "Invalid cart item."
-
-        product_id = item.get("product_id")
-        quantity = item.get("quantity")
-
-        if not isinstance(product_id, str):
-            return "Invalid product."
-
-        if product_id in seen:
-            return "Duplicate product entries are not allowed."
-
-        seen.add(product_id)
-
-        if type(quantity) is not int or not 1 <= quantity <= 20:
-            return "Invalid product quantity."
-
-    return None
-
-
-# ==========================================
-# PLACE ORDER
-# ==========================================
-
-def place_order(data):
-
-    error = validate_customer(data)
-
-    if error:
-
-        return json_response(400, {
-            "message": error
-        })
-
-    order_id = str(uuid.uuid4())
-
-    order_items = []
-    total = Decimal("0")
-
-    transaction_items = []
-
-    try:
-
-        for cart_item in data["items"]:
-
-            product_id = cart_item["product_id"]
-            quantity = cart_item["quantity"]
-
-            product = products_table.get_item(
-                Key={"product_id": product_id},
-                ConsistentRead=True
-            ).get("Item")
-
-            if not product:
-
-                return json_response(404, {
-                    "message": "A selected product does not exist."
-                })
-
-            price = Decimal(str(product["price"]))
-
-            subtotal = price * quantity
-
-            total += subtotal
-
-            order_items.append({
-                "product_id": product_id,
-                "name": product["name"],
-                "quantity": quantity,
-                "price": price,
-                "subtotal": subtotal
-            })
-
-            # Atomically reduce stock only when enough is available.
-
-            transaction_items.append({
-
-                "Update": {
-                    "TableName": PRODUCTS_TABLE,
-
-                    "Key": {
-                        "product_id": {"S": product_id}
-                    },
-
-                    "UpdateExpression": "SET stock = stock - :qty",
-
-                    "ConditionExpression": "attribute_exists(product_id) AND stock >= :qty",
-
-                    "ExpressionAttributeValues": {
-                        ":qty": {"N": str(quantity)}
-                    }
-                }
-
-            })
-
-        order = {
-
-            "order_id": order_id,
-
-            "customer_name": data["customer_name"].strip(),
-
-            "email": data["email"].strip(),
-
-            "phone": data["phone"].strip(),
-
-            "address": data["address"].strip(),
-
-            "items": order_items,
-
-            "total": total,
-
-            "status": "Confirmed - Cash on Delivery",
-
-            "created_at": datetime.now(
-                timezone.utc
-            ).isoformat()
-
-        }
-
-        transaction_items.append({
-
-            "Put": {
-
-                "TableName": ORDERS_TABLE,
-
-                "Item": {
-
-                    "order_id": {"S": order_id},
-
-                    "customer_name": {
-                        "S": order["customer_name"]
-                    },
-
-                    "email": {"S": order["email"]},
-
-                    "phone": {"S": order["phone"]},
-
-                    "address": {"S": order["address"]},
-
-                    "items": {
-                        "L": [
-                            {
-                                "M": {
-                                    "product_id": {
-                                        "S": item["product_id"]
-                                    },
-                                    "name": {
-                                        "S": item["name"]
-                                    },
-                                    "quantity": {
-                                        "N": str(item["quantity"])
-                                    },
-                                    "price": {
-                                        "N": str(item["price"])
-                                    },
-                                    "subtotal": {
-                                        "N": str(item["subtotal"])
-                                    }
-                                }
-                            }
-                            for item in order_items
-                        ]
-                    },
-
-                    "total": {"N": str(total)},
-
-                    "status": {
-                        "S": order["status"]
-                    },
-
-                    "created_at": {
-                        "S": order["created_at"]
-                    }
-
-                },
-
-                "ConditionExpression": "attribute_not_exists(order_id)"
-
-            }
-
-        })
-
-        # All stock updates and order creation happen atomically.
-
-        dynamodb.meta.client.transact_write_items(
-            TransactItems=transaction_items
-        )
-
-        return json_response(201, {
-
-            "message": "Order placed successfully!",
-
-            "order_id": order_id,
-
-            "customer_name": order["customer_name"],
-
-            "total": float(total),
-
-            "status": order["status"]
-
-        })
-
-    except ClientError as error:
-
-        error_code = error.response.get(
-            "Error", {}
-        ).get("Code")
-
-        if error_code == "TransactionCanceledException":
-
-            return json_response(409, {
-                "message": "One or more products are out of stock or their inventory changed. Refresh the products and try again."
-            })
-
-        print("Order error:", error.response.get("Error"))
-
-        return json_response(500, {
-            "message": "Unable to process your order. Please try again."
-        })
-
-    except Exception as error:
-
-        print("Unexpected order error:", str(error))
-
-        return json_response(500, {
-            "message": "An unexpected error occurred."
-        })
-
-
-# ==========================================
-# LAMBDA HANDLER
-# ==========================================
 
 def lambda_handler(event, context):
 
+    headers = {
+        "Content-Type": "application/json",
+        "Access-Control-Allow-Origin": "*",
+        "Access-Control-Allow-Methods": "GET, POST, OPTIONS",
+        "Access-Control-Allow-Headers": "Content-Type"
+    }
+
+    def response(status, data):
+        return {
+            "statusCode": status,
+            "headers": headers,
+            "body": json.dumps(data)
+        }
+
     method = event.get(
         "requestContext", {}
-    ).get(
-        "http", {}
-    ).get(
-        "method", "GET"
-    )
+    ).get("http", {}).get("method", "")
 
-    query = event.get("queryStringParameters") or {}
-
-    action = query.get("action")
+    if method == "OPTIONS":
+        return {
+            "statusCode": 204,
+            "headers": headers,
+            "body": ""
+        }
 
     if method == "GET":
-
-        if action == "products":
-            return get_products()
-
-        return html_response()
+        return {
+            "statusCode": 200,
+            "headers": {
+                **headers,
+                "Content-Type": "text/html; charset=utf-8"
+            },
+            "body": html_page
+        }
 
     if method == "POST":
 
-        if action != "order":
-            return json_response(404, {
-                "message": "Unknown action."
-            })
-
         try:
 
-            body = event.get("body") or "{}"
+            raw_body = event.get("body") or ""
 
             if event.get("isBase64Encoded"):
-                import base64
-                body = base64.b64decode(body).decode("utf-8")
+                raw_body = base64.b64decode(
+                    raw_body
+                ).decode("utf-8")
 
-            data = json.loads(body)
+            order = json.loads(raw_body)
 
-            return place_order(data)
+            if not isinstance(order, dict):
+                return response(400, {
+                    "message": "Invalid order format"
+                })
 
-        except (json.JSONDecodeError, UnicodeDecodeError):
+            customer_name = order.get("customer_name")
+            phone = order.get("phone")
+            address = order.get("address")
+            items = order.get("items")
 
-            return json_response(400, {
-                "message": "Invalid JSON request."
+            if not all([
+                isinstance(customer_name, str) and customer_name.strip(),
+                isinstance(phone, str) and phone.strip(),
+                isinstance(address, str) and address.strip()
+            ]):
+                return response(400, {
+                    "message": "Customer details are required"
+                })
+
+            if not isinstance(items, list) or not items:
+                return response(400, {
+                    "message": "Please select food items"
+                })
+
+            total_amount = 0
+            ordered_items = []
+
+            for item in items:
+
+                if not isinstance(item, dict):
+                    return response(400, {
+                        "message": "Invalid food item"
+                    })
+
+                food_id = str(item.get("food_id", ""))
+                quantity = item.get("quantity")
+
+                if food_id not in MENU:
+                    return response(400, {
+                        "message": "Invalid food ID"
+                    })
+
+                if (
+                    type(quantity) is not int
+                    or quantity < 1
+                    or quantity > 20
+                ):
+                    return response(400, {
+                        "message": "Invalid quantity"
+                    })
+
+                food = MENU[food_id]
+                subtotal = food["price"] * quantity
+
+                total_amount += subtotal
+
+                ordered_items.append({
+                    "food_id": food_id,
+                    "food_name": food["name"],
+                    "quantity": quantity,
+                    "price": food["price"],
+                    "subtotal": subtotal
+                })
+
+            import uuid
+
+            order_id = str(uuid.uuid4())
+
+            print("Order ID:", order_id)
+            print("Customer:", customer_name)
+            print("Items:", json.dumps(ordered_items))
+            print("Total:", total_amount)
+
+            return response(200, {
+                "message": "Order placed successfully",
+                "order_id": order_id,
+                "customer_name": customer_name,
+                "items": ordered_items,
+                "total_amount": total_amount,
+                "status": "Order Received"
             })
 
-    return json_response(405, {
-        "message": "Method not allowed."
+        except (json.JSONDecodeError, UnicodeDecodeError, ValueError):
+            return response(400, {
+                "message": "Invalid JSON request"
+            })
+
+        except Exception as error:
+            print("Error:", str(error))
+
+            return response(500, {
+                "message": "Internal Server Error"
+            })
+
+    return response(405, {
+        "message": "Method Not Allowed"
     })
